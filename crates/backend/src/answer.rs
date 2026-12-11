@@ -247,7 +247,9 @@ fn ticket(session: &str, block: &str, r: &Value) -> Result<Ticket, String> {
             Some("permission") => Some(WaitingFor::Permission),
             Some("question") => Some(WaitingFor::Question),
             Some("auth") => Some(WaitingFor::Auth),
-            _ => None,
+            None | Some("") => None,
+            // Unknown kinds might ask for a secret, so require answering in the terminal.
+            Some(_) => return Err("This kind of question is answered in the terminal".into()),
         },
         message: r["msg"].as_str().map(str::to_owned),
     })
@@ -295,6 +297,17 @@ mod tests {
         assert_ne!(ticket("s", "b", &record("2026-11-25T10:00:00Z", "Run y?")).as_ref(), Ok(&t));
         assert_ne!(ticket("s", "c", &record("2026-11-25T10:00:00Z", "Run x?")).as_ref(), Ok(&t));
         assert!(ticket("s", "b", &json!({"state": "blocked"})).is_err(), "undated: can't be guarded");
+    }
+
+    #[test]
+    fn only_known_kinds_of_question_are_answered_from_here() {
+        let kind = |k: Value| json!({"state": "blocked", "kind": k, "updated_at": "2026-11-25T10:00:00Z"});
+        assert_eq!(ticket("s", "b", &kind(json!("question"))).unwrap().kind, Some(WaitingFor::Question));
+        assert_eq!(ticket("s", "b", &kind(Value::Null)).unwrap().kind, None, "no kind given");
+        assert_eq!(ticket("s", "b", &kind(json!(""))).unwrap().kind, None);
+        for unknown in ["password", "secret", "Auth", "otp"] {
+            assert!(ticket("s", "b", &kind(json!(unknown))).is_err(), "{unknown}");
+        }
     }
 
     #[test]

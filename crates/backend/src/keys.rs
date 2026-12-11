@@ -216,16 +216,15 @@ if systemctl reload ssh 2>/dev/null || systemctl reload sshd 2>/dev/null; then
   echo "Password login is off. Your key still works; this session stays open."
 else
   echo "Saved. No systemd here to reload sshd: on macOS the next login uses it; elsewhere, restart sshd."
+fi
+if grep -Eiqs "^[[:space:]]*Match[[:space:]]" /etc/ssh/sshd_config /etc/ssh/sshd_config.d/*.conf; then
+  echo "Note: sshd config has Match blocks, which may still allow password logins for some users or hosts."
 fi"##;
     script.replace("FILE", KEYS_ONLY_FILE)
 }
 
 fn target(endpoint: &str) -> Result<Target, String> {
-    match Target::parse(endpoint) {
-        Ok(Some(target)) => Ok(target),
-        Ok(None) => Err("Only an ssh:// box takes a key".into()),
-        Err(e) => Err(crate::plain(&e.to_string(), 200)),
-    }
+    crate::setup::ssh_target(endpoint)?.ok_or_else(|| "Only an ssh:// box takes a key".into())
 }
 
 /// Run `argv` and keep its last words on screen until Enter, since its pane closes with it.
@@ -248,6 +247,7 @@ mod tests {
         assert_eq!(&off[at..at + 6], ["ssh", "-t", "-p", "2222", "--", "me@forge.tail1234.ts.net"]);
         assert!(off.last().unwrap().starts_with("sudo sh -c '") && off.last().unwrap().ends_with('\''));
         assert!(!keys_only_script().contains('\''), "it sits in single quotes");
+        assert!(keys_only_script().contains("Match[[:space:]]"));
         assert!(keys_only_program("https://forge.tail1234.ts.net").is_err());
     }
 

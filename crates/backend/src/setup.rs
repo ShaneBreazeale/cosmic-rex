@@ -130,11 +130,22 @@ pub async fn install_program(endpoint: String) -> Result<Vec<String>, String> {
 }
 
 fn target(endpoint: &str) -> Result<Target, String> {
-    match Target::parse(endpoint) {
-        Ok(Some(target)) => Ok(target),
-        Ok(None) => Err("Only an ssh:// box is set up this way".into()),
-        Err(e) => Err(words(e)),
+    ssh_target(endpoint)?.ok_or_else(|| "Only an ssh:// box is set up this way".into())
+}
+
+/// Parse an `ssh://` endpoint, returning `None` for other schemes.
+///
+/// Beyond the core's whitespace and leading-`-` checks, this rejects shell metacharacters in
+/// user and host names (CVE-2023-51385 with OpenSSH < 9.6 `ProxyCommand` / `Match exec`).
+pub(crate) fn ssh_target(endpoint: &str) -> Result<Option<Target>, String> {
+    let Some(target) = Target::parse(endpoint).map_err(words)? else { return Ok(None) };
+    let host = |c: char| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-' | ':' | '%');
+    // Allow `@` for domain logins like `first.last@corp.example@host`.
+    let user = |c: char| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-' | '@' | '+');
+    if !target.host.chars().all(host) || !target.user.as_deref().is_none_or(|u| u.chars().all(user)) {
+        return Err("SSH user and host contain unsupported characters".into());
     }
+    Ok(Some(target))
 }
 
 fn words(error: impl std::fmt::Display) -> String {

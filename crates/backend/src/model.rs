@@ -317,21 +317,24 @@ fn agent(
 /// Terminal text made safe to show in a label: no control, direction or invisible characters,
 /// and bounded.
 pub fn plain(text: &str, max: usize) -> String {
-    let mut out: String = text
-        .chars()
-        .filter(|c| {
-            !c.is_control()
-                && !matches!(*c,
-                    '\u{061c}' | '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}'
-                    | '\u{2060}'..='\u{2069}' | '\u{feff}')
-        })
-        .take(max + 1)
-        .collect();
+    let mut out: String = text.chars().filter(|c| !c.is_control() && !hidden(*c)).take(max + 1).collect();
     if out.chars().count() > max {
         out.pop();
         out.push('…');
     }
     out
+}
+
+/// Invisible or reordering characters: Unicode format characters (Cf), line/paragraph separators,
+/// and blank Hangul fillers.
+fn hidden(c: char) -> bool {
+    matches!(c,
+        '\u{00ad}' | '\u{0600}'..='\u{0605}' | '\u{061c}' | '\u{06dd}' | '\u{070f}'
+        | '\u{0890}'..='\u{0891}' | '\u{08e2}' | '\u{115f}'..='\u{1160}' | '\u{180e}'
+        | '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2060}'..='\u{206f}'
+        | '\u{3164}' | '\u{feff}' | '\u{ffa0}' | '\u{fff9}'..='\u{fffb}'
+        | '\u{110bd}' | '\u{110cd}' | '\u{13430}'..='\u{1343f}' | '\u{1bca0}'..='\u{1bca3}'
+        | '\u{1d173}'..='\u{1d17a}' | '\u{e0001}' | '\u{e0020}'..='\u{e007f}')
 }
 
 #[cfg(test)]
@@ -463,5 +466,20 @@ mod tests {
         assert_eq!(plain("a\u{1b}[31m\u{202e}b\nc", 20), "a[31mbc");
         assert_eq!(plain("abcdef", 3), "abc…");
         assert_eq!(plain("abc", 3), "abc");
+    }
+
+    #[test]
+    fn plain_drops_every_invisible_or_reordering_character() {
+        // C1 controls, bidi controls, soft hyphen, fillers, and Unicode tag characters.
+        let hidden = [
+            '\u{9b}', '\u{9d}', '\u{ad}', '\u{61c}', '\u{115f}', '\u{180e}', '\u{200b}', '\u{200d}',
+            '\u{200f}', '\u{2028}', '\u{202a}', '\u{202e}', '\u{2060}', '\u{2064}', '\u{2066}',
+            '\u{2069}', '\u{206a}', '\u{206f}', '\u{3164}', '\u{feff}', '\u{ffa0}', '\u{fff9}',
+            '\u{fffb}', '\u{1d173}', '\u{e0001}', '\u{e0041}', '\u{e007f}',
+        ];
+        for c in hidden {
+            assert_eq!(plain(&format!("ok{c}?"), 10), "ok?", "U+{:04X}", u32::from(c));
+        }
+        assert_eq!(plain("Allow `rm -rf build/`? (y/n) «café» 日本 ✓", 80), "Allow `rm -rf build/`? (y/n) «café» 日本 ✓");
     }
 }

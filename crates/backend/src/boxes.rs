@@ -103,13 +103,16 @@ fn normalize(endpoint: &str) -> Result<String, String> {
     let endpoint =
         if given.contains("://") { given.to_owned() } else { format!("ssh://{given}") };
     rex_rune::settings::validate_host("box", &endpoint).map_err(|e| crate::plain(&e.to_string(), 200))?;
-    let lower = endpoint.to_ascii_lowercase();
-    if let Some((scheme, rest)) = lower.split_once("://") {
-        let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
-        if matches!(scheme, "http" | "ws" | "https" | "wss") && authority.contains('@') {
+    crate::setup::ssh_target(&endpoint)?;
+    // Parse with the same URL parser the core uses so the checked host matches what it connects to
+    // (for example, `http://example.com\.ts.net` resolves to host `example.com`).
+    if let Ok(url) = url::Url::parse(&endpoint)
+        && matches!(url.scheme(), "http" | "ws" | "https" | "wss")
+    {
+        if !url.username().is_empty() || url.password().is_some() {
             return Err("Leave names and passwords out of web addresses".into());
         }
-        if matches!(scheme, "http" | "ws") && !private(authority) {
+        if matches!(url.scheme(), "http" | "ws") && !url.host().is_some_and(private) {
             return Err("Plain http is only allowed to this computer or a Tailscale address; use https:// or ssh://".into());
         }
     }
@@ -117,18 +120,11 @@ fn normalize(endpoint: &str) -> Result<String, String> {
 }
 
 /// Loopback, or a tailnet (encrypted by Tailscale).
-fn private(authority: &str) -> bool {
-    use std::net::IpAddr;
-    let host = match authority.strip_prefix('[') {
-        Some(v6) => v6.split(']').next().unwrap_or_default(),
-        None => authority.split(':').next().unwrap_or_default(),
-    };
-    match host.parse::<IpAddr>() {
-        Ok(IpAddr::V4(ip)) => {
-            ip.is_loopback() || (ip.octets()[0] == 100 && (64..128).contains(&ip.octets()[1]))
-        }
-        Ok(IpAddr::V6(ip)) => ip.is_loopback(),
-        Err(_) => host == "localhost" || host.ends_with(".ts.net"),
+fn private(host: url::Host<&str>) -> bool {
+    match host {
+        url::Host::Ipv4(ip) => ip.is_loopback() || (ip.octets()[0] == 100 && (64..128).contains(&ip.octets()[1])),
+        url::Host::Ipv6(ip) => ip.is_loopback(),
+        url::Host::Domain(name) => name == "localhost" || name.ends_with(".ts.net"),
     }
 }
 
@@ -320,10 +316,14 @@ impl Boxes {
     }
 }
 
-/// Replace the file in one step, readable only by this user.
+/// Replace the file atomically (mode 0600), creating a new parent directory with mode 0700.
 fn write(path: &Path, configs: &[BoxConfig]) -> std::io::Result<()> {
     let dir = path.parent().ok_or(std::io::ErrorKind::InvalidInput)?;
-    std::fs::create_dir_all(dir)?;
+    let mut folder = std::fs::DirBuilder::new();
+    folder.recursive(true);
+    #[cfg(unix)]
+    std::os::unix::fs::DirBuilderExt::mode(&mut folder, 0o700);
+    folder.create(dir)?;
     let temporary = path.with_extension(format!("json.{}", std::process::id()));
     let mut options = std::fs::OpenOptions::new();
     options.write(true).create_new(true);
@@ -420,6 +420,52 @@ mod tests {
     }
 
     #[test]
+    fn plain_http_is_judged_by_the_host_the_core_would_reach() {
+        // Backslashes start the path in URL parsing, so these connect to the first host in cleartext.
+        for bad in [
+            r"http://example.com\.ts.net:7297",
+            r"ws://example.com\x.localhost",
+            r"HTTP://example.com\.ts.net",
+            r"ws://evil.example\@100.64.0.1",
+        ] {
+            assert!(normalize(bad).is_err(), "{bad}");
+        }
+        assert!(normalize("wss://me@rex.tail1234.ts.net").is_err());
+        assert!(normalize("https://:secret@rex.tail1234.ts.net").is_err());
+        // Normalized loopback and tailnet addresses are allowed.
+        assert!(normalize("http://0x7f.1:7297").is_ok());
+        assert!(normalize("http://BUILD.tail1234.TS.NET").is_ok());
+        assert!(normalize("http://[0:0:0:0:0:0:0:1]:7297").is_ok());
+        // IPv4-mapped loopback and trailing-dot localhost are rejected.
+        assert!(normalize("http://[::ffff:127.0.0.1]").is_err());
+        assert!(normalize("http://localhost.").is_err());
+    }
+
+    #[test]
+    fn ssh_names_are_plain_words() {
+        for ok in [
+            "ssh://me@forge",
+            "ssh://first.last@corp.example@forge.tail1234.ts.net:2222",
+            "ssh://deploy_bot+ci@build-01",
+            "ssh://me@[fe80::1%eth0]:22",
+            "me@100.122.107.79",
+        ] {
+            assert!(normalize(ok).is_ok(), "{ok}");
+        }
+        for bad in [
+            "ssh://$(touch${IFS}x)@forge",
+            "ssh://me@forge;id",
+            "ssh://me@forge|id",
+            "ssh://`id`@forge",
+            "ssh://me'@forge",
+            "ssh://me@forge&",
+            "me@for\u{0}ge",
+        ] {
+            assert!(normalize(bad).is_err(), "{bad:?}");
+        }
+    }
+
+    #[test]
     fn identities_are_unique() {
         let mut all: Vec<BoxConfig> = Vec::new();
         for (label, at) in [("studio", "ssh://a"), ("stable", "ssh://b"), ("st", "ssh://c"), ("", "ssh://forge")] {
@@ -446,6 +492,7 @@ mod tests {
         {
             use std::os::unix::fs::PermissionsExt as _;
             assert_eq!(std::fs::metadata(&path).unwrap().permissions().mode() & 0o777, 0o600);
+            assert_eq!(std::fs::metadata(&dir).unwrap().permissions().mode() & 0o777, 0o700);
         }
         boxes.remove("box-1").unwrap();
         assert!(Boxes::load(&path).unwrap().configs().is_empty());

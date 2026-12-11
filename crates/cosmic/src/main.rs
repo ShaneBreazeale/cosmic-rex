@@ -1,4 +1,5 @@
 //! Rex for COSMIC: a libcosmic frontend over `rex-backend`.
+#![forbid(unsafe_code)]
 mod claim;
 mod contrast;
 mod grid;
@@ -75,7 +76,10 @@ struct Args {
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     use clap::Parser as _;
-    env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("warn")).init();
+    env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("warn"))
+        // Cap websocket crates at warn so RUST_LOG=debug/trace doesn't log tokens, keystrokes, or screens.
+        .parse_filters("tungstenite=warn,tokio_tungstenite=warn")
+        .init();
     let args = Args::parse();
     if !args.font_size.is_finite() || !(FONT_MIN..=FONT_MAX).contains(&args.font_size) {
         return Err("--font-size must be between 6 and 72".into());

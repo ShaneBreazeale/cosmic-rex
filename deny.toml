@@ -1,0 +1,80 @@
+# Dependency policy for Linux builds (`cargo deny check`). See docs/SECURITY_AUDIT.md for details.
+
+[graph]
+targets = ["x86_64-unknown-linux-gnu", "aarch64-unknown-linux-gnu"]
+
+[advisories]
+unmaintained = "all"
+unsound = "all"
+# Pulled in by libcosmic. Revisit on the next libcosmic upgrade.
+ignore = [
+    { id = "RUSTSEC-2026-0253", reason = "lru 0.16 via cryoglyph (libcosmic): unsound only if a key's Hash or Eq panics during pop()" },
+    { id = "RUSTSEC-2026-0186", reason = "memmap2 0.8 via xkbcommon 0.7 (libcosmic): maps the compositor's keymap, not remote input" },
+    { id = "RUSTSEC-2026-0374", reason = "basic-toml unmaintained, via i18n-embed (libcosmic): reads bundled translation config" },
+    { id = "RUSTSEC-2026-0206", reason = "rustybuzz unmaintained, via resvg (libcosmic): shapes bundled icon text" },
+    { id = "RUSTSEC-2026-0192", reason = "ttf-parser unmaintained, via cosmic-text and fontdb: parses installed fonts" },
+]
+
+[licenses]
+allow = [
+    "0BSD",
+    "Apache-2.0",
+    "Apache-2.0 WITH LLVM-exception",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "CC0-1.0",
+    "CDLA-Permissive-2.0",
+    "ISC",
+    "MIT",
+    "MPL-2.0",
+    "Unicode-3.0",
+    "Unlicense",
+    "Zlib",
+]
+confidence-threshold = 0.8
+
+# libcosmic crates omit license metadata in Cargo.toml (repo is MPL-2.0).
+[[licenses.clarify]]
+crate = "cosmic-config"
+expression = "MPL-2.0"
+license-files = []
+[[licenses.clarify]]
+crate = "cosmic-config-derive"
+expression = "MPL-2.0"
+license-files = []
+[[licenses.clarify]]
+crate = "cosmic-theme"
+expression = "MPL-2.0"
+license-files = []
+
+# window_clipboard sub-crates omit license metadata (repo is MIT).
+[[licenses.clarify]]
+crate = "dnd"
+expression = "MIT"
+license-files = []
+[[licenses.clarify]]
+crate = "mime"
+expression = "MIT"
+license-files = []
+
+[licenses.private]
+ignore = true
+
+[bans]
+# libcosmic pulls duplicate versions across its dependency graph.
+multiple-versions = "allow"
+wildcards = "deny"
+allow-wildcard-paths = true
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]
+allow-git = [
+    "https://github.com/shuv1337/rex-rune",
+    # libcosmic dependency outside pop-os.
+    "https://github.com/jackpot51/rust-atomicwrites",
+]
+
+[sources.allow-org]
+github = ["pop-os", "iced-rs"]
