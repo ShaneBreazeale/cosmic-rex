@@ -5,7 +5,7 @@
 use rex_backend::{
     AgentState, AnswerKey, Host, Key, KeyAction, Outcome, Pointer, Reply, Select, Size, Snapshot, WaitingFor,
 };
-use rex_rune::connection::{HostCommand, HostConnection, HumanClose};
+use rex_rune::connection::{HostCommand, HostConnection, HumanClose, NewSession, OwnMode};
 use std::{
     collections::BTreeSet,
     time::{Duration, Instant},
@@ -224,7 +224,11 @@ fn checks(mac: &HostConnection, host: &Host, block: &str, session: &str) -> Chec
         }
     }
     println!("      local echo: {drawn} of {} letters drawn at once, slowest {:.2} ms", line.len(), slowest.as_secs_f64() * 1000.0);
-    ensure(drawn > line.len() / 2, "most typing is drawn before the server answers")?;
+    if fast[3] < 25 {
+        println!("      local echo skipped on links under 25 ms (disabled by design)");
+    } else {
+        ensure(drawn > line.len() / 2, "most typing is drawn before the server answers")?;
+    }
     until("the guesses to be confirmed", 10, || {
         let s = host.snapshot();
         (s.panes[0].guess.is_empty() && screen(&s).contains(line)).then_some(())
@@ -375,7 +379,16 @@ fn main() {
     rex_backend::init();
     let label = format!("cosmic-rex-live-test-{}", std::process::id());
     let start = Instant::now();
-    let mac = HostConnection::spawn(endpoint.clone(), None, Some((label.clone(), None)), None, true, None);
+    // Test commands use bash syntax regardless of the server user's login shell.
+    let create = NewSession { label: Some(label.clone()), shell: Some("/bin/bash".into()), ..NewSession::default() };
+    let mac = HostConnection::spawn(
+        endpoint.clone(),
+        None,
+        Some(create),
+        None,
+        true,
+        None,
+    );
     let ids = || -> BTreeSet<String> {
         mac.model.lock().unwrap().sessions.iter().map(|s| s.session_id.clone()).collect()
     };
@@ -398,7 +411,7 @@ fn main() {
             let m = mac.model.lock().unwrap();
             (m.selected.as_ref() == Some(&session)).then(|| m.focused().map(str::to_owned)).flatten()
         })?;
-        let _ = mac.commands.send(HostCommand::Claim { session: session.clone(), blocks: vec![block.clone()] });
+        let _ = mac.commands.send(HostCommand::Claim { session: session.clone(), blocks: vec![block.clone()], mode: OwnMode::Take });
         let host = Host::connect(endpoint, Some(session.clone()));
         // `live ENDPOINT hold SECONDS`: keep the session for a look with the app instead.
         if let Some(seconds) = std::env::args().nth(3).and_then(|s| s.parse().ok()) {
@@ -417,6 +430,8 @@ fn main() {
     let _ = mac.commands.send(HostCommand::Close {
         kind: HumanClose::Session,
         payload: serde_json::json!({"session_id": session}),
+        epoch: None,
+        undo_for_secs: None,
     });
     let cleaned = until("cleanup", 20, || (!ids().contains(&session)).then_some(()))
         .and_then(|()| ensure(others.is_subset(&ids()), "throwaway session removed, every other session still there"));

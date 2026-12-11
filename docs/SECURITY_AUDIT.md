@@ -1,8 +1,8 @@
 # Security audit
 
-December 2026, audited at rex-rune `b38f257b` and libcosmic `009fb9d4`. Covered this repo's code, the pinned core (rex-rune, rexrs, ghostty-vt, ghostty-vt-sys), all build scripts and git dependencies, the Zig download, and CI.
+December 2026, audited at rex-rune `b38f257b` (then `f0147521`) and libcosmic `009fb9d4`. Covered this repo's code, the pinned core (rex-rune, rexrs, ghostty-vt, ghostty-vt-sys), all build scripts and git dependencies, the Zig download, and CI.
 
-Nothing malicious or tampered with was found, and there are no argument injection, shell injection, or host-key bypass issues. One medium bug remains open in the core. It is already fixed upstream and will be resolved in the next core upgrade.
+Nothing malicious or tampered with was found, and there are no argument injection, shell injection, or host-key bypass issues. The medium bug found in the core is now fixed in rex-rune `f0147521`, and its diff was reviewed as well (see "Core upgrade review").
 
 ## Re-run
 
@@ -20,7 +20,7 @@ shellcheck scripts/*.sh
 
 | # | Severity | Finding | Status |
 |---|---|---|---|
-| 1 | Medium | Remote panes never drain Ghostty's event queue (rex-rune `src/terminal.rs`, `TerminalStream::feed`). Every bell, title, query reply, and clipboard write is queued forever, so noisy output (`yes $'\a'`, repeated OSC 52) can exhaust memory. | **Open.** Fixed upstream in rex-rune `9dcb992` ("Bound terminal events"), which also blocks clipboard writes. Arrives with the core upgrade (TODO item 2). |
+| 1 | Medium | Remote panes never drain Ghostty's event queue (rex-rune `src/terminal.rs`, `TerminalStream::feed`). Every bell, title, query reply, and clipboard write is queued forever, so noisy output (`yes $'\a'`, repeated OSC 52) can exhaust memory. | Fixed: rex-rune `f0147521` (from `9dcb992`, "Bound terminal events") drains events every 4 KiB of output and after each resize, denies clipboard writes, and turns off size reports. |
 | 2 | Medium | `serde_json` 1.0.154 had RUSTSEC-2026-0650 (stack overflow on untrusted JSON), -0649, and -0659, plus five yanked crates in `Cargo.lock`. | Fixed: updated `serde_json` to 1.0.157 and replaced yanked crates in `Cargo.lock` (`ab_glyph` 0.2.33, `owned_ttf_parser` 0.25.3). |
 | 3 | Medium | The release build job exposed a `contents: write` token to all build scripts, Zig, and tag-pinned actions, and checkout persisted credentials in `.git/config`. | Fixed: the build job runs read-only with no token, no cache, and `persist-credentials: false`. A separate publish job verifies `.sha256` files and only runs `gh`. |
 | 4 | Medium (CI) / low | GitHub Actions were pinned by mutable tag/branch, and CI ran `cargo clippy` / `cargo test` without `--locked`. | Fixed: pinned actions by commit SHA and added `--locked` everywhere. |
@@ -40,9 +40,22 @@ shellcheck scripts/*.sh
 - **Interrupted "keys only" step:** If the SSH session drops between writing the config file and running `sshd -t`, the file remains on disk. Its contents are static and valid, and key login is verified beforehand.
 - **Pasting without bracketed paste:** In a local shell without bracketed paste enabled, newlines act as Enter (standard terminal behavior). Control characters are still stripped.
 
+## Core upgrade review (rex-rune `b38f257b` to `f0147521`)
+
+86 commits. Most of the diff is in the bundled UI toolkit (`vendor/rune`), which this app does not build. In the code we do build:
+
+- **Unchanged:** `ghostty-vt` and `ghostty-vt-sys` (same `libghostty-vt` build and Zig 0.17.1), `tokio-tungstenite` 0.30, TLS setup, SSH options, endpoint parsing, host-key handling, and remote-control refusal (`perform::receive`). No build scripts or vendored manifests changed, and `Cargo.lock` added no new crates.
+- **SSH:** Trimming `ssh` stderr now slices on a character boundary to avoid panics. Other SSH changes are test-only.
+- **API:** The core speaks API revision 37 and negotiates down to 31 with `rex 1.0.1`.
+- **Commands:** Taking pane size still uses explicit `OwnMode::Take`. Closes keep the previous behavior (server default undo window, no connection pinning, dropped while disconnected).
+- **New model state:** None grows unboundedly under our usage. `session_close_checks` only populates on `CheckEmptySession` (never sent here), and `local_tabs` tracks one entry per open session.
+- **Live test:** `examples/live.rs` passes against `rex 1.0.1`. It runs its throwaway session in `/bin/bash` and skips the local-echo check on links under 25 ms (where local echo is off by design).
+
+Upstream `libghostty-vt` has tagged `vt-1.1.0` and crates.io has `ghostty-vt` 0.9.0 (`libghostty-vt` 1.0.1), but neither can be bumped independently because `rex-rune` pins `ghostty-vt = "=0.8.0"` and relies on a custom image iterator in its patched copy. Similarly, `a10y/rexrs` has newer commits (`a1210c6`), but `rex-rune` depends on its own copy regenerated for API 37 (Rex 1.0.2-preview.1), so both stay patched to `rex-rune`.
+
 ## Upstream (rex-rune, ghostty-vt), low or info
 
-Re-check or report these when upgrading the core:
+Still present at `f0147521`. Re-check or report these when upgrading the core:
 
 - The `ssh` probe and remote `rex version --json` read unbounded stdout for up to 30s and 45s. A compromised remote host could send gigabytes of output.
 - `rexrs` queues incoming events without a bound while an RPC call waits (`protocol.rs`), bounded only by bandwidth times the timeout.

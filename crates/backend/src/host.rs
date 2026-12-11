@@ -2,7 +2,7 @@
 use crate::{Size, Snapshot, input::Input, model::size, predict::Predictor};
 use rex_rune::{
     connection::{
-        Command, Connection, DEFAULT_TAB_LABEL, HostCommand, HostConnection, HumanClose,
+        Command, Connection, DEFAULT_TAB_LABEL, HostCommand, HostConnection, HumanClose, OwnMode,
         perform::Outcome,
     },
     layout,
@@ -513,6 +513,7 @@ impl Remote {
         self.send(HostCommand::Claim {
             session: session.to_owned(),
             blocks: vec![block.to_owned()],
+            mode: OwnMode::Take,
         });
     }
     /// Draw this box's terminals, or only keep its sessions and statuses current.
@@ -587,17 +588,15 @@ impl Remote {
     }
     /// Ends every program in the tab. Only on a confirmed, explicit request; sent once.
     pub fn close_tab(&self, session: &str, window: &str) {
-        self.send(HostCommand::Close {
-            kind: HumanClose::Tab,
-            payload: json!({"session_id": session, "window_id": window}),
-        });
+        self.close(HumanClose::Tab, json!({"session_id": session, "window_id": window}));
     }
     /// Ends the program in one pane. Only on a confirmed, explicit request; sent once.
     pub fn close_pane(&self, session: &str, block: &str) {
-        self.send(HostCommand::Close {
-            kind: HumanClose::Pane,
-            payload: json!({"session_id": session, "block_id": block}),
-        });
+        self.close(HumanClose::Pane, json!({"session_id": session, "block_id": block}));
+    }
+    /// Send a user-initiated close using the server's default undo window, dropped if disconnected.
+    fn close(&self, kind: HumanClose, payload: Value) {
+        self.send(HostCommand::Close { kind, payload, epoch: None, undo_for_secs: None });
     }
     /// Names a tab for every device; an empty name gives it its default title back.
     pub fn rename_tab(&self, session: &str, window: &str, label: &str) {
@@ -608,10 +607,7 @@ impl Remote {
     }
     /// Ends every program in every tab of the session. Only on a confirmed, explicit request.
     pub fn close_session(&self, session: &str) {
-        self.send(HostCommand::Close {
-            kind: HumanClose::Session,
-            payload: json!({"session_id": session}),
-        });
+        self.close(HumanClose::Session, json!({"session_id": session}));
     }
     /// Names a session for every device. The server keeps the old name for an empty one.
     pub fn rename_session(&self, session: &str, label: &str) {

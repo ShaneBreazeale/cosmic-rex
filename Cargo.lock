@@ -2168,7 +2168,7 @@ dependencies = [
 [[package]]
 name = "ghostty-vt"
 version = "0.8.0+ghostty.1.4.0-main.83fb956"
-source = "git+https://github.com/shuv1337/rex-rune?rev=b38f257bef016ff0cc7699a340de503d73affddb#b38f257bef016ff0cc7699a340de503d73affddb"
+source = "git+https://github.com/shuv1337/rex-rune?rev=f0147521f531d7ab21585af7bfa2aa537e0a6181#f0147521f531d7ab21585af7bfa2aa537e0a6181"
 dependencies = [
  "bitflags 2.13.2",
  "dirs 6.0.0",
@@ -4742,8 +4742,8 @@ dependencies = [
 
 [[package]]
 name = "rex-rune"
-version = "0.13.0"
-source = "git+https://github.com/shuv1337/rex-rune?rev=b38f257bef016ff0cc7699a340de503d73affddb#b38f257bef016ff0cc7699a340de503d73affddb"
+version = "0.18.0"
+source = "git+https://github.com/shuv1337/rex-rune?rev=f0147521f531d7ab21585af7bfa2aa537e0a6181#f0147521f531d7ab21585af7bfa2aa537e0a6181"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -4775,7 +4775,7 @@ dependencies = [
 [[package]]
 name = "rexrs"
 version = "0.1.0"
-source = "git+https://github.com/shuv1337/rex-rune?rev=b38f257bef016ff0cc7699a340de503d73affddb#b38f257bef016ff0cc7699a340de503d73affddb"
+source = "git+https://github.com/shuv1337/rex-rune?rev=f0147521f531d7ab21585af7bfa2aa537e0a6181#f0147521f531d7ab21585af7bfa2aa537e0a6181"
 dependencies = [
  "futures-util",
  "percent-encoding",
